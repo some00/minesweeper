@@ -144,7 +144,8 @@ fun MinesweeperApp(game: GameEngine) {
                     radius = 1600f,
                 )
             )
-            .windowInsetsPadding(WindowInsets.systemBars),
+            .windowInsetsPadding(WindowInsets.systemBars)
+            .then(if (lastSettings.wakeLock) Modifier.keepScreenOn() else Modifier),
     ) {
         Column(
             modifier = Modifier
@@ -595,7 +596,7 @@ private fun SettingsDialog(
                 // show impossible button
                 ToggleRow("Show impossible button (TODO)", showImpossible) { showImpossible = it }
                 // wake lock
-                ToggleRow("Wake-lock (TODO)", wakeLock) { wakeLock = it }
+                ToggleRow("Wake-lock", wakeLock) { wakeLock = it }
                 // no time
                 ToggleRow("Show time", showTime) { showTime = it }
                 // show if impossible
