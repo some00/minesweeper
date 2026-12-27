@@ -155,7 +155,7 @@ fun MinesweeperApp(game: GameEngine) {
             GameHeader(game = game, onReset = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 game.newGame()
-            })
+            }, showTime = lastSettings.showTime)
 
             Spacer(Modifier.height(4.dp))
             DifficultyBar(
@@ -313,7 +313,7 @@ private fun LicensesDialog(onDismiss: () -> Unit) {
 // ── Header ────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun GameHeader(game: GameEngine, onReset: () -> Unit) {
+private fun GameHeader(game: GameEngine, onReset: () -> Unit, showTime: Boolean) {
     val face = when (game.status) {
         GameStatus.WON     -> "😎"
         GameStatus.LOST    -> "😵"
@@ -359,19 +359,19 @@ private fun GameHeader(game: GameEngine, onReset: () -> Unit) {
             }
         }
 
-        LedDisplay(text = game.formattedTime, color = timerColor)
+        LedDisplay(text = game.formattedTime, color = timerColor, enabled = showTime)
     }
 }
 
 @Composable
-private fun LedDisplay(text: String, color: Color) {
+private fun LedDisplay(text: String, color: Color, enabled: Boolean = true) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(Color(0xFF040710))
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
-        SevenSegment(text = text, color = color)
+        SevenSegment(text = text, color = color, enabled)
     }
 }
 
@@ -387,7 +387,7 @@ private val SEVEN_SEG = mapOf(
 )
 
 @Composable
-private fun SevenSegment(text: String, color: Color) {
+private fun SevenSegment(text: String, color: Color, enabled: Boolean) {
     val d       = LocalDensity.current
     val dw      = with(d) { 16.dp.toPx() }   // digit cell width
     val dh      = with(d) { 28.dp.toPx() }   // digit cell height
@@ -402,17 +402,19 @@ private fun SevenSegment(text: String, color: Color) {
     }
 
     Canvas(modifier = Modifier.size(with(d) { totalW.toDp() }, with(d) { dh.toDp() })) {
-        val ghost = color.copy(alpha = 0.12f)
-        var x = 0f
-        text.forEach { c ->
-            if (c == ':') {
-                drawColon(x, colonW, dh, th, ghost)
-                drawColon(x, colonW, dh, th, color)
-                x += colonW + gap
-            } else {
-                drawDigit(x, dw, dh, th, 0b1111111, ghost)
-                drawDigit(x, dw, dh, th, SEVEN_SEG[c] ?: 0, color)
-                x += dw + gap
+        if (enabled) {
+            val ghost = color.copy(alpha = 0.12f)
+            var x = 0f
+            text.forEach { c ->
+                if (c == ':') {
+                    drawColon(x, colonW, dh, th, ghost)
+                    drawColon(x, colonW, dh, th, color)
+                    x += colonW + gap
+                } else {
+                    drawDigit(x, dw, dh, th, 0b1111111, ghost)
+                    drawDigit(x, dw, dh, th, SEVEN_SEG[c] ?: 0, color)
+                    x += dw + gap
+                }
             }
         }
     }
@@ -595,7 +597,7 @@ private fun SettingsDialog(
                 // wake lock
                 ToggleRow("Wake-lock (TODO)", wakeLock) { wakeLock = it }
                 // no time
-                ToggleRow("Show time (TODO)", showTime) { showTime = it }
+                ToggleRow("Show time", showTime) { showTime = it }
                 // show if impossible
                 ToggleRow("Alert impossible state (TODO)", alertImpossibleState ) { alertImpossibleState = it }
             }
