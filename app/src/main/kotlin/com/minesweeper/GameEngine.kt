@@ -5,7 +5,7 @@ import kotlinx.coroutines.*
 
 data class Settings(
     val showImpossible: Boolean = false,
-    val wakeLock: Boolean = false,
+    val keepScreenOn: Boolean = false,
     val showTime: Boolean = true,
     val alertImpossibleState: Boolean = false,
 )

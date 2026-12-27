@@ -2,7 +2,6 @@
 
 package com.minesweeper
 
-import android.app.AlertDialog
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
@@ -145,7 +144,7 @@ fun MinesweeperApp(game: GameEngine) {
                 )
             )
             .windowInsetsPadding(WindowInsets.systemBars)
-            .then(if (lastSettings.wakeLock) Modifier.keepScreenOn() else Modifier),
+            .then(if (lastSettings.keepScreenOn) Modifier.keepScreenOn() else Modifier),
     ) {
         Column(
             modifier = Modifier
@@ -567,7 +566,7 @@ private fun SettingsDialog(
     onConfirm: (Settings) -> Unit,
 ) {
     var showImpossible by remember { mutableStateOf(initial.showImpossible) }
-    var wakeLock by remember { mutableStateOf(initial.wakeLock) }
+    var keepScreenOn by remember { mutableStateOf(initial.keepScreenOn) }
     var showTime by remember { mutableStateOf(initial.showTime) }
     var alertImpossibleState by remember { mutableStateOf(initial.alertImpossibleState) }
     AlertDialog(
@@ -579,7 +578,7 @@ private fun SettingsDialog(
             TextButton(onClick = { onConfirm(Settings(
                 showImpossible = showImpossible,
                 showTime = showTime,
-                wakeLock = wakeLock,
+                keepScreenOn = keepScreenOn,
                 alertImpossibleState = alertImpossibleState,
             )) }) {
                 Text("Save", color = CyberCyan, fontWeight = FontWeight.Bold)
@@ -593,13 +592,9 @@ private fun SettingsDialog(
             Column {
                 // statistics export
                 // TODO
-                // show impossible button
                 ToggleRow("Show impossible button (TODO)", showImpossible) { showImpossible = it }
-                // wake lock
-                ToggleRow("Wake-lock", wakeLock) { wakeLock = it }
-                // no time
+                ToggleRow("Keep screen on", keepScreenOn) { keepScreenOn = it }
                 ToggleRow("Show time", showTime) { showTime = it }
-                // show if impossible
                 ToggleRow("Alert impossible state (TODO)", alertImpossibleState ) { alertImpossibleState = it }
             }
         }
