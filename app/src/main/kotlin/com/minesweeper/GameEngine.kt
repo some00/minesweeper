@@ -3,6 +3,13 @@ package com.minesweeper
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 
+data class Settings(
+    val showImpossible: Boolean = false,
+    val wakeLock: Boolean = false,
+    val showTime: Boolean = true,
+    val alertImpossibleState: Boolean = false,
+)
+
 // ── Difficulty ────────────────────────────────────────────────────────────────
 
 data class Difficulty(

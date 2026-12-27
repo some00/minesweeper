@@ -2,6 +2,7 @@
 
 package com.minesweeper
 
+import android.app.AlertDialog
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
@@ -55,9 +56,13 @@ fun MinesweeperApp(game: GameEngine) {
     // Custom-game config (issue #5). Remembers the last-used settings so the
     // dialog reopens where you left it.
     var showCustomDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
     var lastCustom by remember {
         mutableStateOf(Difficulty.custom(size = 16, mines = 40, fog = false, safeStart = true))
+    }
+    var lastSettings by remember {
+        mutableStateOf(Settings())
     }
 
     // Stats live in the app's one prefs file (issue: stats). Plain
@@ -103,6 +108,18 @@ fun MinesweeperApp(game: GameEngine) {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 game.newGame(cfg)
             },
+        )
+    }
+
+    if (showSettingsDialog) {
+        SettingsDialog(
+            initial = lastSettings,
+            onConfirm = { settings ->
+                lastSettings = settings
+                showSettingsDialog = false
+                // TODO save
+            },
+            onDismiss = { showSettingsDialog = false }
         )
     }
 
@@ -171,6 +188,8 @@ fun MinesweeperApp(game: GameEngine) {
                     .padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.End,
             ) {
+                SettingsButton(onTap = { showSettingsDialog = true })
+                Spacer(modifier = Modifier.width(4.dp))
                 FlagModeToggle(
                     active = flagMode,
                     onToggle = {
@@ -521,6 +540,67 @@ private fun FlagModeToggle(active: Boolean, onToggle: () -> Unit) {
     ) {
         Text("⚑", fontSize = 18.sp, color = fg)
     }
+}
+
+@Composable
+private fun SettingsButton(onTap: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF1B2B3C))
+            .semantics { contentDescription = "Settings button" }
+            .pointerInput(Unit) { detectTapGestures (onTap = { onTap() }) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("⚙", fontSize = 18.sp, color = MutedBlue)
+    }
+}
+
+@Composable
+private fun SettingsDialog(
+    initial: Settings,
+    onDismiss: () -> Unit,
+    onConfirm: (Settings) -> Unit,
+) {
+    var showImpossible by remember { mutableStateOf(initial.showImpossible) }
+    var wakeLock by remember { mutableStateOf(initial.wakeLock) }
+    var showTime by remember { mutableStateOf(initial.showTime) }
+    var alertImpossibleState by remember { mutableStateOf(initial.alertImpossibleState) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = NavyBlue,
+        titleContentColor = SoftWhite,
+        textContentColor = MutedBlue,
+        confirmButton = {
+            TextButton(onClick = { onConfirm(Settings(
+                showImpossible = showImpossible,
+                showTime = showTime,
+                wakeLock = wakeLock,
+                alertImpossibleState = alertImpossibleState,
+            )) }) {
+                Text("Save", color = CyberCyan, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = MutedBlue) }
+        },
+        title = { Text("Settings") },
+        text = {
+            Column {
+                // statistics export
+                // TODO
+                // show impossible button
+                ToggleRow("Show impossible button (TODO)", showImpossible) { showImpossible = it }
+                // wake lock
+                ToggleRow("Wake-lock (TODO)", wakeLock) { wakeLock = it }
+                // no time
+                ToggleRow("Show time (TODO)", showTime) { showTime = it }
+                // show if impossible
+                ToggleRow("Alert impossible state (TODO)", alertImpossibleState ) { alertImpossibleState = it }
+            }
+        }
+    )
 }
 
 // ── Custom config dialog (issue #5) ─────────────────────────────────────────────
