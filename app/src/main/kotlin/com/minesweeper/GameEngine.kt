@@ -8,7 +8,9 @@ data class Settings(
     val keepScreenOn: Boolean = false,
     val showTime: Boolean = true,
     val alertImpossibleState: Boolean = false,
-)
+) {
+    val runSolver get() = showImpossible || alertImpossibleState
+}
 
 // ── Difficulty ────────────────────────────────────────────────────────────────
 
@@ -105,9 +107,20 @@ data class Cell(
     val isFogged:      Boolean = false,
 )
 
+sealed class IsStuckResult {
+    object Initial : IsStuckResult()
+    data class Loading(val hiddenLeftToCheck: Int) : IsStuckResult()
+    data class Finished(val stuck: Boolean) : IsStuckResult()
+    object Timeout : IsStuckResult()
+}
+
 // ── Engine ────────────────────────────────────────────────────────────────────
 
-class GameEngine(private val scope: CoroutineScope) {
+class GameEngine(
+    private val scope: CoroutineScope,
+    /** Where the SAT solver runs: it blocks, so keep it off the main thread. */
+    private val solverDispatcher: CoroutineDispatcher = Dispatchers.Default,
+) {
 
     var difficulty     by mutableStateOf(Difficulty.EASY)
         private set
@@ -119,6 +132,10 @@ class GameEngine(private val scope: CoroutineScope) {
         private set
     var cells          by mutableStateOf(buildGrid(Difficulty.EASY))
         private set
+    var isStuckSolver  by mutableStateOf(IsStuckSolver(cols = difficulty.cols,
+                                                              rows = difficulty.rows))
+        private set
+    var isStuckResult by mutableStateOf<IsStuckResult>(IsStuckResult.Initial)
 
     /**
      * Fires exactly once per finished game, right where status flips to WON
@@ -133,18 +150,24 @@ class GameEngine(private val scope: CoroutineScope) {
     private var generation = 0
     private var timerJob: Job? = null
     private var fogJob:   Job? = null
+    private var solverJob: Job? = null
+    private var runSolver: Boolean = false
 
     // ── Public API ────────────────────────────────────────────────────────────
 
-    fun newGame(diff: Difficulty = difficulty) {
+    fun newGame(diff: Difficulty = difficulty, runSolver: Boolean) {
         timerJob?.cancel()
         fogJob?.cancel()
+        solverJob?.cancel()
         generation++
         difficulty     = diff
         status         = GameStatus.IDLE
         cells          = buildGrid(diff)
         minesLeft      = diff.mines
         elapsedSeconds = 0
+        isStuckSolver  = IsStuckSolver(cols = diff.cols, rows = diff.rows)
+        isStuckResult  = IsStuckResult.Initial
+        this.runSolver = runSolver
     }
 
     fun reveal(row: Int, col: Int) {
@@ -165,7 +188,55 @@ class GameEngine(private val scope: CoroutineScope) {
         }
 
         val gen = generation
-        scope.launch { bfsReveal(row, col, gen) }
+        scope.launch {
+            bfsReveal(row, col, gen)
+            // Only once the whole flood fill is on the board, so the solver sees
+            // its final state. A chord runs several reveals; each restarts the
+            // solver, so the last one to finish gets the complete board.
+            if (generation == gen && status == GameStatus.PLAYING) startSolverJob()
+        }
+    }
+
+    private fun startSolverJob() {
+        solverJob?.cancel()
+        if (runSolver) {
+            solverJob = scope.launch {
+                // Flagged cells are passed as HIDDEN, so the solver needs the total
+                // mine count, not minesLeft (which subtracts flags). Counted off the
+                // board for the same reason checkWin does.
+                val mines = cells.count { it.isMine }
+                // onHiddenSolved fires once per hidden cell
+                var left = cells.count { !it.isRevealed }
+                isStuckResult = IsStuckResult.Loading(left)
+                val board = (0..<difficulty.rows).map { r ->
+                    (0..<difficulty.cols).map { c ->
+                        val cell = cell(r, c)
+                        if (!cell.isRevealed) IsStuckSolver.HIDDEN else cell.neighborMines
+                    }.toTypedArray()
+                }.toTypedArray()
+                val solver = isStuckSolver
+                val job = this
+                val result = withContext(solverDispatcher) {
+                    solver.isStuck(board, mines, onHiddenSolved = {
+                        // A newer board superseded this one: stop solving. The
+                        // CancellationException propagates out of isStuck.
+                        ensureActive()
+                        val n = (--left).coerceAtLeast(0)
+                        // Hop back to the engine's thread for the state write.
+                        // A child of this job, so cancelling drops stale updates.
+                        // It may run after the final result is set (always, when
+                        // the dispatchers are the same), so it must not replace it.
+                        job.launch {
+                            if (isStuckResult is IsStuckResult.Loading)
+                                isStuckResult = IsStuckResult.Loading(n)
+                        }
+                    })
+                }
+                result
+                    .onSuccess { isStuckResult = IsStuckResult.Finished(it) }
+                    .onFailure { isStuckResult = IsStuckResult.Timeout }
+            }
+        }
     }
 
     fun toggleFlag(row: Int, col: Int) {

@@ -32,6 +32,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.*
@@ -105,7 +106,7 @@ fun MinesweeperApp(game: GameEngine) {
                 lastCustom       = cfg
                 showCustomDialog = false
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                game.newGame(cfg)
+                game.newGame(cfg, lastSettings.runSolver)
             },
         )
     }
@@ -134,6 +135,10 @@ fun MinesweeperApp(game: GameEngine) {
         }
     }
 
+    if (lastSettings.keepScreenOn) {
+        KeepScreenOn()
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -143,8 +148,7 @@ fun MinesweeperApp(game: GameEngine) {
                     radius = 1600f,
                 )
             )
-            .windowInsetsPadding(WindowInsets.systemBars)
-            .then(if (lastSettings.keepScreenOn) Modifier.keepScreenOn() else Modifier),
+            .windowInsetsPadding(WindowInsets.systemBars),
     ) {
         Column(
             modifier = Modifier
@@ -154,7 +158,7 @@ fun MinesweeperApp(game: GameEngine) {
         ) {
             GameHeader(game = game, onReset = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                game.newGame()
+                game.newGame(runSolver = lastSettings.runSolver)
             }, showTime = lastSettings.showTime)
 
             Spacer(Modifier.height(4.dp))
@@ -162,7 +166,7 @@ fun MinesweeperApp(game: GameEngine) {
                 selected = game.difficulty,
                 onSelect = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    game.newGame(it)
+                    game.newGame(it, lastSettings.runSolver)
                 },
                 onCustomClick = { showCustomDialog = true },
             )
@@ -957,4 +961,13 @@ private fun DrawScope.drawHighlightEdges(w: Float, h: Float) {
     drawLine(Color(0x33FFFFFF), Offset(2.5f, 5f), Offset(2.5f, h - 6f), strokeWidth = 1.5f)
     drawLine(Color(0x60000000), Offset(5f, h - 2f), Offset(w - 6f, h - 2f), strokeWidth = 1.5f)
     drawLine(Color(0x40000000), Offset(w - 2f, 5f), Offset(w - 2f, h - 6f), strokeWidth = 1.5f)
+}
+
+@Composable
+fun KeepScreenOn() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
 }

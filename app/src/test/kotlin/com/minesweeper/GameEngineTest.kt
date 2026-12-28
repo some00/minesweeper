@@ -22,9 +22,19 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class GameEngineTest {
 
-    private fun TestScope.engine(): Pair<GameEngine, CoroutineScope> {
-        val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
-        return GameEngine(scope) to scope
+    /**
+     * Runs [block] on a fresh engine and always cancels its scope afterwards.
+     * Cancelling in `finally` matters: if an assertion throws first, the timer
+     * is left running and `runTest` hangs draining it instead of failing.
+     */
+    private inline fun TestScope.withEngine(block: (GameEngine) -> Unit) {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(dispatcher)
+        try {
+            block(GameEngine(scope, solverDispatcher = dispatcher))
+        } finally {
+            scope.cancel()
+        }
     }
 
     private fun GameEngine.minesOnBoard() = cells.count { it.isMine }
@@ -72,25 +82,25 @@ class GameEngineTest {
             Difficulty.custom(20, 399, fog = false, safeStart = true)
 
         for (d in configs) {
-            val (g, scope) = engine()
-            g.newGame(d)
-            // Mines are placed synchronously inside reveal, before the cascade
-            // is launched, so the count is readable straight away.
-            g.reveal(d.rows / 2, d.cols / 2)
-            assertEquals("${d.label} ${d.rows}x${d.cols}", d.mines, g.minesOnBoard())
-            scope.cancel()
+            withEngine { g ->
+                g.newGame(d, false)
+                // Mines are placed synchronously inside reveal, before the cascade
+                // is launched, so the count is readable straight away.
+                g.reveal(d.rows / 2, d.cols / 2)
+                assertEquals("${d.label} ${d.rows}x${d.cols}", d.mines, g.minesOnBoard())
+            }
         }
     }
 
     @Test
     fun `a safe first tap is never a mine`() = runTest {
         repeat(50) {
-            val (g, scope) = engine()
-            g.newGame(Difficulty.custom(5, 16, fog = false, safeStart = true))
-            g.reveal(2, 2)
-            assertTrue("the first tap landed on a mine", !g.cell(2, 2).isMine)
-            assertNotEquals(GameStatus.LOST, g.status)
-            scope.cancel()
+            withEngine { g ->
+                g.newGame(Difficulty.custom(5, 16, fog = false, safeStart = true), false)
+                g.reveal(2, 2)
+                assertTrue("the first tap landed on a mine", !g.cell(2, 2).isMine)
+                assertNotEquals(GameStatus.LOST, g.status)
+            }
         }
     }
 
@@ -102,12 +112,12 @@ class GameEngineTest {
         val taps = listOf(0 to 0, 0 to 13, 13 to 0, 13 to 13, 7 to 7, 3 to 11)
         repeat(20) {
             for ((row, col) in taps) {
-                val (g, scope) = engine()
-                g.newGame(Difficulty.HARD)
-                g.reveal(row, col)
-                assertTrue("tap at ($row,$col) landed on a mine", !g.cell(row, col).isMine)
-                assertNotEquals(GameStatus.LOST, g.status)
-                scope.cancel()
+                withEngine { g ->
+                    g.newGame(Difficulty.HARD, false)
+                    g.reveal(row, col)
+                    assertTrue("tap at ($row,$col) landed on a mine", !g.cell(row, col).isMine)
+                    assertNotEquals(GameStatus.LOST, g.status)
+                }
             }
         }
     }
@@ -119,21 +129,21 @@ class GameEngineTest {
         // 5x5 at the ceiling with a safe tap in the middle is fully determined:
         // the 3x3 around (2,2) is the only mine-free region, so the cascade has
         // exactly nine cells to reveal and stops at the ring of mines.
-        val (g, scope) = engine()
-        g.newGame(Difficulty.custom(5, 16, fog = false, safeStart = true))
-        g.reveal(2, 2)
+        withEngine { g ->
+            g.newGame(Difficulty.custom(5, 16, fog = false, safeStart = true), false)
+            g.reveal(2, 2)
 
-        testScheduler.runCurrent()
-        assertEquals(1, g.cells.count { it.isRevealed })
-        // The old win condition read 25 - 24 = 1 here and declared victory on
-        // the first revealed cell.
-        assertEquals(GameStatus.PLAYING, g.status)
+            testScheduler.runCurrent()
+            assertEquals(1, g.cells.count { it.isRevealed })
+            // The old win condition read 25 - 24 = 1 here and declared victory on
+            // the first revealed cell.
+            assertEquals(GameStatus.PLAYING, g.status)
 
-        testScheduler.advanceTimeBy(500)
-        testScheduler.runCurrent()
-        assertEquals(9, g.cells.count { it.isRevealed && !it.isMine })
-        assertEquals(GameStatus.WON, g.status)
-        scope.cancel()
+            testScheduler.advanceTimeBy(500)
+            testScheduler.runCurrent()
+            assertEquals(9, g.cells.count { it.isRevealed && !it.isMine })
+            assertEquals(GameStatus.WON, g.status)
+        }
     }
 
     @Test
@@ -146,63 +156,96 @@ class GameEngineTest {
             safeRadius = 1, chordEnabled = true,
             countdownSeconds = null, fogSeconds = null)
 
-        val (g, scope) = engine()
-        g.newGame(overloaded)
-        g.reveal(2, 2)
-        assertEquals(16, g.minesOnBoard())
+        withEngine { g ->
+            g.newGame(overloaded, false)
+            g.reveal(2, 2)
+            assertEquals(16, g.minesOnBoard())
 
-        testScheduler.runCurrent()
-        assertEquals(GameStatus.PLAYING, g.status)
+            testScheduler.runCurrent()
+            assertEquals(GameStatus.PLAYING, g.status)
 
-        testScheduler.advanceTimeBy(500)
-        testScheduler.runCurrent()
-        assertEquals(9, g.cells.count { it.isRevealed && !it.isMine })
-        assertEquals(GameStatus.WON, g.status)
-        scope.cancel()
+            testScheduler.advanceTimeBy(500)
+            testScheduler.runCurrent()
+            assertEquals(9, g.cells.count { it.isRevealed && !it.isMine })
+            assertEquals(GameStatus.WON, g.status)
+        }
     }
 
     @Test
     fun `revealing a mine loses immediately`() = runTest {
-        val (g, scope) = engine()
-        g.newGame(Difficulty.custom(5, 16, fog = false, safeStart = true))
-        g.reveal(2, 2)
-        val mine = g.cells.first { it.isMine }
+        withEngine { g ->
+            g.newGame(Difficulty.custom(5, 16, fog = false, safeStart = true), false)
+            g.reveal(2, 2)
+            val mine = g.cells.first { it.isMine }
 
-        g.reveal(mine.row, mine.col)
-        assertEquals(GameStatus.LOST, g.status)
-        assertTrue(g.cell(mine.row, mine.col).isExploded)
-        scope.cancel()
+            g.reveal(mine.row, mine.col)
+            assertEquals(GameStatus.LOST, g.status)
+            assertTrue(g.cell(mine.row, mine.col).isExploded)
+        }
     }
 
     @Test
     fun `after a loss every mine is shown at an even pace`() = runTest {
-        val (g, scope) = engine()
-        g.newGame(Difficulty.HARD)
-        g.reveal(0, 0)
-        val mine = g.cells.first { it.isMine }
-        g.reveal(mine.row, mine.col)
+        withEngine { g ->
+            g.newGame(Difficulty.HARD, false)
+            g.reveal(0, 0)
+            val mine = g.cells.first { it.isMine }
+            g.reveal(mine.row, mine.col)
 
-        // 250 ms of pause, then 40 ms per mine. A delay that grows with the
-        // index instead kept the last mine of a Hard board hidden for 47 s.
-        testScheduler.advanceTimeBy(250L + 40L * Difficulty.HARD.mines)
-        testScheduler.runCurrent()
-        assertEquals(Difficulty.HARD.mines, g.cells.count { it.isMine && it.isRevealed })
-        scope.cancel()
+            // 250 ms of pause, then 40 ms per mine. A delay that grows with the
+            // index instead kept the last mine of a Hard board hidden for 47 s.
+            testScheduler.advanceTimeBy(250L + 40L * Difficulty.HARD.mines)
+            testScheduler.runCurrent()
+            assertEquals(Difficulty.HARD.mines, g.cells.count { it.isMine && it.isRevealed })
+        }
     }
 
     @Test
     fun `a flagged cell cannot be revealed and moves the counter`() = runTest {
-        val (g, scope) = engine()
-        g.newGame(Difficulty.EASY)
-        assertEquals(Difficulty.EASY.mines, g.minesLeft)
+        withEngine { g ->
+            g.newGame(Difficulty.EASY, false)
+            assertEquals(Difficulty.EASY.mines, g.minesLeft)
 
-        g.toggleFlag(0, 0)
-        assertEquals(Difficulty.EASY.mines - 1, g.minesLeft)
-        g.reveal(0, 0)
-        assertEquals(GameStatus.IDLE, g.status)
+            g.toggleFlag(0, 0)
+            assertEquals(Difficulty.EASY.mines - 1, g.minesLeft)
+            g.reveal(0, 0)
+            assertEquals(GameStatus.IDLE, g.status)
 
-        g.toggleFlag(0, 0)
-        assertEquals(Difficulty.EASY.mines, g.minesLeft)
-        scope.cancel()
+            g.toggleFlag(0, 0)
+            assertEquals(Difficulty.EASY.mines, g.minesLeft)
+        }
+    }
+
+    // ── Stuck solver ──────────────────────────────────────────────────────────
+
+    @Test
+    fun `the solver waits for the whole cascade before reading the board`() = runTest {
+        // Mines are random, so play a few games and check the ones the first
+        // tap doesn't win outright (a win never starts the solver).
+        var checked = 0
+        repeat(20) {
+            withEngine { g ->
+                g.newGame(Difficulty.EASY, runSolver = true)
+                g.reveal(Difficulty.EASY.rows / 2, Difficulty.EASY.cols / 2)
+
+                // First wave only. If the cascade has more waves to go, the
+                // solver must not have started on this partial board.
+                testScheduler.runCurrent()
+                val revealedEarly = g.cells.count { it.isRevealed }
+                val resultEarly = g.isStuckResult
+
+                // 45 ms between waves, and a cascade has at most one wave per
+                // cell: wait that long so even the longest one has finished.
+                testScheduler.advanceTimeBy(45L * Difficulty.EASY.rows * Difficulty.EASY.cols)
+                testScheduler.runCurrent()
+                if (g.status == GameStatus.PLAYING) {
+                    if (g.cells.count { it.isRevealed } > revealedEarly)
+                        assertEquals(IsStuckResult.Initial, resultEarly)
+                    assertTrue("got ${g.isStuckResult}", g.isStuckResult is IsStuckResult.Finished)
+                    checked++
+                }
+            }
+        }
+        assertTrue("no game survived its first tap", checked > 0)
     }
 }

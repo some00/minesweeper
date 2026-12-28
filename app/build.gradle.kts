@@ -44,6 +44,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.core:core-ktx:1.20.0")
+    implementation("org.ow2.sat4j:org.ow2.sat4j.core:2.3.6")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     // GameEngine is plain Kotlin holding compose state, so it runs on the JVM
