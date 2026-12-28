@@ -136,6 +136,10 @@ class GameEngine(
                                                               rows = difficulty.rows))
         private set
     var isStuckResult by mutableStateOf<IsStuckResult>(IsStuckResult.Initial)
+        private set
+    /** The player pressed Stuck and the solver's answer for this board is not in yet. */
+    var stuckClaimPending by mutableStateOf(false)
+        private set
 
     /**
      * Fires exactly once per finished game, right where status flips to WON
@@ -152,6 +156,14 @@ class GameEngine(
     private var fogJob:   Job? = null
     private var solverJob: Job? = null
     private var runSolver: Boolean = false
+    /** Reveal cascades still putting cells on the board. */
+    private var cascadesRunning = 0
+    /**
+     * Whether [isStuckResult] is a final answer for the board as it is now. A
+     * reveal makes it stale at once, but the new solver run only starts once
+     * the cascade is done, so the old result stays on screen until then.
+     */
+    private var stuckResultCurrent = false
 
     // ── Public API ────────────────────────────────────────────────────────────
 
@@ -167,10 +179,67 @@ class GameEngine(
         elapsedSeconds = 0
         isStuckSolver  = IsStuckSolver(cols = diff.cols, rows = diff.rows)
         isStuckResult  = IsStuckResult.Initial
+        stuckResultCurrent = false
+        stuckClaimPending  = false
+        cascadesRunning    = 0
         this.runSolver = runSolver
     }
 
+    /** Apply a settings change to the game in progress. */
+    fun setRunSolver(enabled: Boolean) {
+        runSolver = enabled
+        if (enabled) {
+            if (status == GameStatus.PLAYING && !stuckResultCurrent && cascadesRunning == 0)
+                startSolverJob()
+        } else if (!stuckClaimPending) {
+            solverJob?.cancel()
+            isStuckResult      = IsStuckResult.Initial
+            stuckResultCurrent = false
+        }
+    }
+
+    /**
+     * The player says no cell can be deduced. Right (or the solver timed out:
+     * benefit of the doubt) → a random safe cell is revealed. Wrong → lost.
+     * If the solver has no answer for this board yet, the claim waits for it.
+     */
+    fun claimStuck() {
+        if (status != GameStatus.PLAYING || stuckClaimPending) return
+        if (stuckResultCurrent) {
+            resolveStuckClaim(isStuckResult)
+            return
+        }
+        stuckClaimPending = true
+        // A running cascade starts the solver when it ends; otherwise start it
+        // here, unless it is already running (runSolver on).
+        if (cascadesRunning == 0 && solverJob?.isActive != true) startSolverJob()
+    }
+
+    private fun resolveStuckClaim(result: IsStuckResult) {
+        stuckClaimPending = false
+        val stuck = result is IsStuckResult.Timeout ||
+            (result is IsStuckResult.Finished && result.stuck)
+        if (!stuck) {
+            lose(explodedAt = null)
+            return
+        }
+        val safe = cells.filter { !it.isMine && !it.isRevealed && !it.isFlagged }
+            .ifEmpty { cells.filter { !it.isMine && !it.isRevealed } }
+            .randomOrNull() ?: return
+        if (safe.isFlagged) {
+            updateCell(safe.row, safe.col) { it.copy(isFlagged = false) }
+            minesLeft += 1
+        }
+        revealCell(safe.row, safe.col)
+    }
+
     fun reveal(row: Int, col: Int) {
+        // The player played on, so a pending claim was about a board that is gone.
+        stuckClaimPending = false
+        revealCell(row, col)
+    }
+
+    private fun revealCell(row: Int, col: Int) {
         if (status == GameStatus.WON || status == GameStatus.LOST) return
         val c = cell(row, col)
         if (c.isRevealed || c.isFlagged) return
@@ -183,23 +252,28 @@ class GameEngine(
         }
 
         if (cell(row, col).isMine) {
-            explodeMine(row, col)
+            lose(explodedAt = row to col)
             return
         }
 
         val gen = generation
+        stuckResultCurrent = false
+        cascadesRunning++
         scope.launch {
             bfsReveal(row, col, gen)
+            if (generation != gen) return@launch
+            cascadesRunning--
             // Only once the whole flood fill is on the board, so the solver sees
             // its final state. A chord runs several reveals; each restarts the
             // solver, so the last one to finish gets the complete board.
-            if (generation == gen && status == GameStatus.PLAYING) startSolverJob()
+            if (status == GameStatus.PLAYING) startSolverJob()
         }
     }
 
     private fun startSolverJob() {
         solverJob?.cancel()
-        if (runSolver) {
+        // A pending claim needs an answer even with the setting off.
+        if (runSolver || stuckClaimPending) {
             solverJob = scope.launch {
                 // Flagged cells are passed as HIDDEN, so the solver needs the total
                 // mine count, not minesLeft (which subtracts flags). Counted off the
@@ -232,9 +306,12 @@ class GameEngine(
                         }
                     })
                 }
-                result
-                    .onSuccess { isStuckResult = IsStuckResult.Finished(it) }
-                    .onFailure { isStuckResult = IsStuckResult.Timeout }
+                isStuckResult = result.fold(
+                    onSuccess = { IsStuckResult.Finished(it) },
+                    onFailure = { IsStuckResult.Timeout },
+                )
+                stuckResultCurrent = true
+                if (stuckClaimPending) resolveStuckClaim(isStuckResult)
             }
         }
     }
@@ -310,8 +387,11 @@ class GameEngine(
         }
     }
 
-    private fun explodeMine(row: Int, col: Int) {
-        updateCell(row, col) { it.copy(isRevealed = true, isExploded = true) }
+    /** [explodedAt] is the mine the player tapped; null for a wrong Stuck claim. */
+    private fun lose(explodedAt: Pair<Int, Int>?) {
+        explodedAt?.let { (row, col) ->
+            updateCell(row, col) { it.copy(isRevealed = true, isExploded = true) }
+        }
         // Lose immediately, the mine cascade below is presentation only. Keeping
         // status PLAYING for the length of the animation let the player keep
         // tapping (and even win) mid-explosion (issue #6).

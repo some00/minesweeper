@@ -248,4 +248,97 @@ class GameEngineTest {
         }
         assertTrue("no game survived its first tap", checked > 0)
     }
+
+    // ── Stuck claim ───────────────────────────────────────────────────────────
+
+    private fun board(rows: Int, cols: Int, mines: Int) = Difficulty(
+        rows = rows, cols = cols, mines = mines, label = "Test",
+        safeRadius = 0, chordEnabled = true,
+        countdownSeconds = null, fogSeconds = null)
+
+    /** 2x2 with one mine, tapped at (0,0): the tap shows 1 and touches all
+     *  three hidden cells, which are interchangeable, so it is always stuck. */
+    private val stuckBoard = board(2, 2, 1)
+
+    @Test
+    fun `a right stuck claim reveals a safe cell`() = runTest {
+        withEngine { g ->
+            g.newGame(stuckBoard, runSolver = true)
+            g.reveal(0, 0)
+            testScheduler.runCurrent()
+            assertEquals(IsStuckResult.Finished(true), g.isStuckResult)
+
+            g.claimStuck()
+            testScheduler.runCurrent()
+            assertEquals(GameStatus.PLAYING, g.status)
+            assertEquals(2, g.cells.count { it.isRevealed && !it.isMine })
+            assertTrue(g.cells.none { it.isMine && it.isRevealed })
+        }
+    }
+
+    @Test
+    fun `a claim made before the solver answers waits for it`() = runTest {
+        // Both with the solver on, and off (the claim starts it).
+        for (runSolver in listOf(true, false)) {
+            withEngine { g ->
+                g.newGame(stuckBoard, runSolver)
+                g.reveal(0, 0)
+                // The cascade has not even run yet.
+                g.claimStuck()
+                assertTrue(g.stuckClaimPending)
+
+                testScheduler.runCurrent()
+                assertTrue(!g.stuckClaimPending)
+                assertEquals(GameStatus.PLAYING, g.status)
+                assertEquals(2, g.cells.count { it.isRevealed && !it.isMine })
+            }
+        }
+    }
+
+    @Test
+    fun `a wrong stuck claim loses without exploding a cell`() = runTest {
+        // 1x3 with one mine, tapped at (0,0). Mine at (0,2): the cascade wins
+        // outright, try again. Mine at (0,1): (0,0) shows 1 and touches only
+        // (0,1), so (0,2) is provably safe and the board is not stuck.
+        var checked = 0
+        repeat(30) {
+            withEngine { g ->
+                g.newGame(board(1, 3, 1), runSolver = true)
+                g.reveal(0, 0)
+                testScheduler.advanceTimeBy(500)
+                testScheduler.runCurrent()
+                if (g.status != GameStatus.PLAYING) return@withEngine
+                assertEquals(IsStuckResult.Finished(false), g.isStuckResult)
+
+                g.claimStuck()
+                assertEquals(GameStatus.LOST, g.status)
+                assertTrue(g.cells.none { it.isExploded })
+                testScheduler.advanceTimeBy(500)
+                testScheduler.runCurrent()
+                assertTrue(g.cells.filter { it.isMine }.all { it.isRevealed })
+                checked++
+            }
+        }
+        assertTrue("every game was won by its first tap", checked > 0)
+    }
+
+    @Test
+    fun `a stuck claim does nothing before the first tap or after a loss`() = runTest {
+        withEngine { g ->
+            g.newGame(stuckBoard, runSolver = true)
+            g.claimStuck()
+            assertTrue(!g.stuckClaimPending)
+            assertEquals(GameStatus.IDLE, g.status)
+
+            g.reveal(0, 0)
+            testScheduler.runCurrent()
+            val mine = g.cells.first { it.isMine }
+            g.reveal(mine.row, mine.col)
+            assertEquals(GameStatus.LOST, g.status)
+            val revealed = g.cells.count { it.isRevealed }
+            g.claimStuck()
+            assertTrue(!g.stuckClaimPending)
+            assertEquals(revealed, g.cells.count { it.isRevealed })
+        }
+    }
 }

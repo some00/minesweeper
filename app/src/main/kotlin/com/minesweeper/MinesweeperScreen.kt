@@ -117,6 +117,7 @@ fun MinesweeperApp(game: GameEngine) {
             onConfirm = { settings ->
                 lastSettings = settings
                 showSettingsDialog = false
+                game.setRunSolver(settings.runSolver)
                 // TODO save
             },
             onDismiss = { showSettingsDialog = false }
@@ -203,6 +204,14 @@ fun MinesweeperApp(game: GameEngine) {
                 )
             }
             Spacer(Modifier.height(4.dp))
+
+            if (lastSettings.showImpossible || lastSettings.alertImpossibleState) {
+                StuckRow(game = game, settings = lastSettings, onClaim = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    game.claimStuck()
+                })
+                Spacer(Modifier.height(4.dp))
+            }
 
             // Grid, expands to fill whatever remains
             BoxWithConstraints(
@@ -494,18 +503,52 @@ private fun RowScope.DifficultyTab(
     subtitle: String,
     onTap: () -> Unit,
 ) {
+    TabBox(label = label, active = active, onTap = onTap) { fg ->
+        Text(
+            text     = subtitle,
+            color    = fg.copy(alpha = fg.alpha * 0.75f),
+            fontSize = 11.sp,
+        )
+    }
+}
+
+/**
+ * The difficulty tab's look: a rounded box with a label over a small second
+ * line. [onTap] and [onLongPress] both null make it display-only; [enabled]
+ * false dims it and ignores taps.
+ */
+@Composable
+private fun RowScope.TabBox(
+    label: String,
+    active: Boolean,
+    onTap: (() -> Unit)?,
+    enabled: Boolean = true,
+    onLongPress: (() -> Unit)? = null,
+    subtitle: @Composable (fg: Color) -> Unit,
+) {
     val bg by animateColorAsState(
         if (active) CyberCyan else Color(0xFF1B2B3C), tween(250), label = "bg"
     )
-    val fg by animateColorAsState(
+    val fgFull by animateColorAsState(
         if (active) SpaceBlack else MutedBlue, tween(250), label = "fg"
     )
+    // Dim the content colour rather than the box: an alpha layer flipping
+    // from 0.4 to 1 left the box drawn without its background.
+    val fg = if (enabled) fgFull else fgFull.copy(alpha = 0.4f)
     Box(
         modifier = Modifier
             .weight(1f)
             .clip(RoundedCornerShape(10.dp))
             .background(bg)
-            .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
+            // Always in the chain, so the chain keeps its shape when enabled
+            // flips; keyed on enabled so a disabled box listens to nothing.
+            .pointerInput(enabled, onTap != null, onLongPress != null) {
+                if (!enabled || (onTap == null && onLongPress == null)) return@pointerInput
+                detectTapGestures(
+                    onTap       = onTap?.let { f -> { _ -> f() } },
+                    onLongPress = onLongPress?.let { f -> { _ -> f() } },
+                )
+            }
             .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -516,11 +559,67 @@ private fun RowScope.DifficultyTab(
                 fontSize   = 13.sp,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
             )
-            Text(
-                text     = subtitle,
-                color    = fg.copy(alpha = 0.75f),
-                fontSize = 11.sp,
-            )
+            subtitle(fg)
+        }
+    }
+}
+
+// ── Stuck row ────────────────────────────────────────────────────────────────
+
+@Composable
+private fun StuckRow(game: GameEngine, settings: Settings, onClaim: () -> Unit) {
+    Row(
+        modifier              = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (settings.alertImpossibleState) StuckStatusBox(game.isStuckResult)
+        if (settings.showImpossible) {
+            TabBox(
+                label   = "Stuck",
+                active  = game.stuckClaimPending,
+                enabled = game.status == GameStatus.PLAYING,
+                // A wrong claim loses the game, so a stray tap must not make one.
+                onTap       = null,
+                onLongPress = onClaim,
+            ) { fg ->
+                Text("💀", color = fg.copy(alpha = fg.alpha * 0.75f), fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.StuckStatusBox(result: IsStuckResult) {
+    val label = when (result) {
+        IsStuckResult.Initial     -> "Not checked"
+        is IsStuckResult.Loading  -> "Checking"
+        is IsStuckResult.Finished -> if (result.stuck) "Stuck" else "Solvable"
+        IsStuckResult.Timeout     -> "Timed out"
+    }
+    TabBox(
+        label  = label,
+        active = result is IsStuckResult.Finished && result.stuck,
+        onTap  = null,
+    ) { fg ->
+        // An invisible line of subtitle text sets the height, so this box stays
+        // as tall as the emoji-line tabs at any font scale.
+        Box(contentAlignment = Alignment.Center) {
+            Text(" ", fontSize = 11.sp)
+            val mod = Modifier.size(11.dp)
+            if (result is IsStuckResult.Loading) {
+                CircularProgressIndicator(modifier = mod, color = fg, strokeWidth = 1.5.dp)
+            } else {
+                // A still ring once there is an answer, an empty one before.
+                CircularProgressIndicator(
+                    progress    = { if (result == IsStuckResult.Initial) 0f else 1f },
+                    modifier    = mod,
+                    color       = fg,
+                    trackColor  = fg.copy(alpha = 0.25f),
+                    strokeWidth = 1.5.dp,
+                )
+            }
         }
     }
 }
@@ -596,10 +695,10 @@ private fun SettingsDialog(
             Column {
                 // statistics export
                 // TODO
-                ToggleRow("Show impossible button (TODO)", showImpossible) { showImpossible = it }
+                ToggleRow("Show impossible button", showImpossible) { showImpossible = it }
                 ToggleRow("Keep screen on", keepScreenOn) { keepScreenOn = it }
                 ToggleRow("Show time", showTime) { showTime = it }
-                ToggleRow("Alert impossible state (TODO)", alertImpossibleState ) { alertImpossibleState = it }
+                ToggleRow("Alert impossible state", alertImpossibleState) { alertImpossibleState = it }
             }
         }
     )
