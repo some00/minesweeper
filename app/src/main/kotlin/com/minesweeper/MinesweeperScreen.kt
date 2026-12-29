@@ -61,15 +61,19 @@ fun MinesweeperApp(game: GameEngine) {
     var lastCustom by remember {
         mutableStateOf(Difficulty.custom(size = 16, mines = 40, fog = false, safeStart = true))
     }
-    var lastSettings by remember {
-        mutableStateOf(Settings())
-    }
 
     // Stats live in the app's one prefs file (issue: stats). Plain
     // SharedPreferences, no new dependency.
     val context = LocalContext.current
     val prefs   = remember { appPrefs(context) }
     val stats   = remember { StatsRecorder(SharedPrefsStatsStore(prefs)) }
+
+    // Settings persist in the same file. The engine starts with the solver
+    // off, so hand it the saved choice for the first game too, not only for
+    // games started later through newGame.
+    var lastSettings by remember {
+        mutableStateOf(prefs.loadSettings().also { game.setRunSolver(it.runSolver) })
+    }
 
     // Flag mode (issue: flag mode): persisted in the same prefs file.
     var flagMode by remember { mutableStateOf(prefs.getBoolean(KEY_FLAG_MODE, false)) }
@@ -118,7 +122,7 @@ fun MinesweeperApp(game: GameEngine) {
                 lastSettings = settings
                 showSettingsDialog = false
                 game.setRunSolver(settings.runSolver)
-                // TODO save
+                prefs.saveSettings(settings)
             },
             onDismiss = { showSettingsDialog = false }
         )
@@ -693,8 +697,7 @@ private fun SettingsDialog(
         title = { Text("Settings") },
         text = {
             Column {
-                // statistics export
-                // TODO
+                // TODO statistics export
                 ToggleRow("Show impossible button", showImpossible) { showImpossible = it }
                 ToggleRow("Keep screen on", keepScreenOn) { keepScreenOn = it }
                 ToggleRow("Show time", showTime) { showTime = it }

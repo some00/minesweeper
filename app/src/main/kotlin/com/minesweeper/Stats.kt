@@ -23,6 +23,32 @@ const val KEY_FLAG_MODE = "flag_mode"
 fun appPrefs(context: Context): SharedPreferences =
     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+// The Settings dialog's values, in the same file. A key that was never saved
+// reads as the field's default in [Settings].
+private const val KEY_SHOW_IMPOSSIBLE   = "settings_show_impossible"
+private const val KEY_KEEP_SCREEN_ON    = "settings_keep_screen_on"
+private const val KEY_SHOW_TIME         = "settings_show_time"
+private const val KEY_ALERT_IMPOSSIBLE  = "settings_alert_impossible_state"
+
+fun SharedPreferences.loadSettings(): Settings {
+    val d = Settings()
+    return Settings(
+        showImpossible       = getBoolean(KEY_SHOW_IMPOSSIBLE,  d.showImpossible),
+        keepScreenOn         = getBoolean(KEY_KEEP_SCREEN_ON,   d.keepScreenOn),
+        showTime             = getBoolean(KEY_SHOW_TIME,        d.showTime),
+        alertImpossibleState = getBoolean(KEY_ALERT_IMPOSSIBLE, d.alertImpossibleState),
+    )
+}
+
+fun SharedPreferences.saveSettings(s: Settings) {
+    edit()
+        .putBoolean(KEY_SHOW_IMPOSSIBLE,  s.showImpossible)
+        .putBoolean(KEY_KEEP_SCREEN_ON,   s.keepScreenOn)
+        .putBoolean(KEY_SHOW_TIME,        s.showTime)
+        .putBoolean(KEY_ALERT_IMPOSSIBLE, s.alertImpossibleState)
+        .apply()
+}
+
 class SharedPrefsStatsStore(private val prefs: SharedPreferences) : StatsStore {
     override fun getInt(key: String, default: Int) = prefs.getInt(key, default)
     override fun putInt(key: String, value: Int)   = prefs.edit().putInt(key, value).apply()
