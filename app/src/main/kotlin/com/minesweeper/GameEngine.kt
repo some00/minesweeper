@@ -120,6 +120,8 @@ class GameEngine(
     private val scope: CoroutineScope,
     /** Where the SAT solver runs: it blocks, so keep it off the main thread. */
     private val solverDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** Wall-clock milliseconds, for fog expiry and the statistics timestamps. */
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
     var difficulty     by mutableStateOf(Difficulty.EASY)
@@ -155,6 +157,15 @@ class GameEngine(
      */
     var onGameOver: (() -> Unit)? = null
 
+    /**
+     * Fires once per game worth keeping: won, lost, or abandoned by starting a
+     * new one mid-game. A game still IDLE has no board and isn't recorded.
+     */
+    var onGameRecorded: ((GameRecord) -> Unit)? = null
+
+    /** [clock] time of the first tap, when the mines went down. */
+    private var startedAt: Long? = null
+
     /** Per-cell fog expiry timestamps, parallel to cells list. Not exposed to UI. */
     private var fogExpiry = LongArray(Difficulty.EASY.rows * Difficulty.EASY.cols) { Long.MAX_VALUE }
 
@@ -169,6 +180,7 @@ class GameEngine(
     // ── Public API ────────────────────────────────────────────────────────────
 
     fun newGame(diff: Difficulty = difficulty, runSolver: Boolean) {
+        if (status == GameStatus.PLAYING) record(GameResult.ABANDONED)
         timerJob?.cancel()
         fogJob?.cancel()
         solverJob?.cancel()
@@ -183,6 +195,7 @@ class GameEngine(
         stuckResultCurrent = false
         stuckClaimPending  = false
         cascadesRunning    = 0
+        startedAt          = null
         this.runSolver = runSolver
     }
 
@@ -247,6 +260,7 @@ class GameEngine(
 
         if (status == GameStatus.IDLE) {
             placeMines(row, col)
+            startedAt = clock()
             status = GameStatus.PLAYING
             startTimer()
             startFogJob()
@@ -400,6 +414,7 @@ class GameEngine(
         timerJob?.cancel()
         fogJob?.cancel()
         onGameOver?.invoke()
+        record(GameResult.LOST, explodedAt)
         val gen = generation
         scope.launch {
             delay(250)
@@ -440,7 +455,7 @@ class GameEngine(
 
             if (toReveal.isNotEmpty()) {
                 // Set fog expiry timestamps for this wave
-                val now = System.currentTimeMillis()
+                val now = clock()
                 toReveal.forEach { (r, c) ->
                     fogExpiry[idx(r, c)] = if (fogOffset == Long.MAX_VALUE) Long.MAX_VALUE else now + fogOffset
                 }
@@ -453,6 +468,29 @@ class GameEngine(
             wave = nextWave
             if (wave.isNotEmpty()) delay(45)
         }
+    }
+
+    private fun record(result: GameResult, explodedAt: Pair<Int, Int>? = null) {
+        val listener = onGameRecorded ?: return
+        val end   = clock()
+        val start = startedAt ?: end
+        fun List<Cell>.coords() = map { listOf(it.row, it.col) }
+        listener(GameRecord(
+            result         = result,
+            difficulty     = difficulty.label,
+            custom         = difficulty.isCustom,
+            startedAt      = java.time.Instant.ofEpochMilli(start).toString(),
+            endedAt        = java.time.Instant.ofEpochMilli(end).toString(),
+            elapsedSeconds = elapsedSeconds,
+            rows           = difficulty.rows,
+            cols           = difficulty.cols,
+            mineCount      = cells.count { it.isMine },
+            minesLeft      = minesLeft,
+            mines          = cells.filter { it.isMine }.coords(),
+            unfoundMines   = cells.filter { it.isMine && !it.isFlagged && !it.isExploded }.coords(),
+            misplacedFlags = cells.filter { it.isFlagged && !it.isMine }.coords(),
+            explodedMine   = explodedAt?.let { (r, c) -> listOf(r, c) },
+        ))
     }
 
     private fun checkWin(): Boolean {
@@ -468,6 +506,7 @@ class GameEngine(
             minesLeft = 0
             cells = cells.map { if (it.isMine) it.copy(isFlagged = true) else it }
             onGameOver?.invoke()
+            record(GameResult.WON)
             return true
         }
         return false
@@ -486,6 +525,7 @@ class GameEngine(
                     status = GameStatus.LOST
                     fogJob?.cancel()
                     onGameOver?.invoke()
+                    record(GameResult.LOST)
                     break
                 }
             }
@@ -500,7 +540,7 @@ class GameEngine(
             while (generation == gen && status == GameStatus.PLAYING) {
                 delay(250)
                 if (generation != gen) return@launch
-                val now = System.currentTimeMillis()
+                val now = clock()
                 var changed = false
                 val newCells = cells.map { c ->
                     if (!c.isFogged && !c.isFlagged && c.isRevealed && fogExpiry[idx(c.row, c.col)] <= now) {

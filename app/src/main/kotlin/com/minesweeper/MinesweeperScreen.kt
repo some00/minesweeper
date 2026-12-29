@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +42,9 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.zIndex
 import com.minesweeper.ui.theme.*
+import kotlinx.coroutines.launch
+import java.io.File
+import java.time.LocalDate
 import kotlin.math.roundToInt
 
 // ── Number colours ────────────────────────────────────────────────────────────
@@ -77,6 +83,28 @@ fun MinesweeperApp(game: GameEngine) {
 
     // Flag mode (issue: flag mode): persisted in the same prefs file.
     var flagMode by remember { mutableStateOf(prefs.getBoolean(KEY_FLAG_MODE, false)) }
+
+    // Every game, in full, in an app-private JSON file; Export copies it to
+    // wherever the player picks.
+    val gameLog = remember { GameLog(File(context.filesDir, "game_stats.json")) }
+    val uiScope = rememberCoroutineScope()
+    game.onGameRecorded = { record -> uiScope.launch { gameLog.append(record) } }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult // picker cancelled
+        uiScope.launch {
+            val message = try {
+                val count = context.contentResolver.openOutputStream(uri)
+                    ?.use { gameLog.exportTo(it) }
+                    ?: error("could not open the file")
+                "Exported $count ${if (count == 1) "game" else "games"}"
+            } catch (e: Exception) {
+                "Export failed: ${e.message}"
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     // The extra banner line (issue: stats). Set once per finished game, from
     // the engine's own state transition rather than a recomposition, so a
@@ -197,6 +225,10 @@ fun MinesweeperApp(game: GameEngine) {
                     .padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.End,
             ) {
+                ExportButton(onTap = {
+                    exportLauncher.launch("minesweeper-stats-${LocalDate.now()}.json")
+                })
+                Spacer(modifier = Modifier.width(4.dp))
                 SettingsButton(onTap = { showSettingsDialog = true })
                 Spacer(modifier = Modifier.width(4.dp))
                 FlagModeToggle(
@@ -656,6 +688,21 @@ private fun FlagModeToggle(active: Boolean, onToggle: () -> Unit) {
 }
 
 @Composable
+private fun ExportButton(onTap: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF1B2B3C))
+            .semantics { contentDescription = "Export statistics" }
+            .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("⤓", fontSize = 18.sp, color = MutedBlue)
+    }
+}
+
+@Composable
 private fun SettingsButton(onTap: () -> Unit) {
     Box(
         modifier = Modifier
@@ -701,7 +748,6 @@ private fun SettingsDialog(
         title = { Text("Settings") },
         text = {
             Column {
-                // TODO statistics export
                 ToggleRow("Show impossible button", showImpossible) { showImpossible = it }
                 ToggleRow("Keep screen on", keepScreenOn) { keepScreenOn = it }
                 ToggleRow("Show time", showTime) { showTime = it }

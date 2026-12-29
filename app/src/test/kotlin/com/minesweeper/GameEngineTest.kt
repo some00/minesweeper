@@ -27,11 +27,14 @@ class GameEngineTest {
      * Cancelling in `finally` matters: if an assertion throws first, the timer
      * is left running and `runTest` hangs draining it instead of failing.
      */
-    private inline fun TestScope.withEngine(block: (GameEngine) -> Unit) {
+    private inline fun TestScope.withEngine(
+        noinline clock: () -> Long = System::currentTimeMillis,
+        block: (GameEngine) -> Unit,
+    ) {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val scope = CoroutineScope(dispatcher)
         try {
-            block(GameEngine(scope, solverDispatcher = dispatcher))
+            block(GameEngine(scope, solverDispatcher = dispatcher, clock = clock))
         } finally {
             scope.cancel()
         }
@@ -359,6 +362,82 @@ class GameEngineTest {
 
             testScheduler.runCurrent()
             assertTrue(g.stuckResultCurrent)
+        }
+    }
+
+    // ── Game records ──────────────────────────────────────────────────────────
+
+    /** 5x5 with a safe 3x3 in the middle: a tap on (2,2) wins, the ring is all mines. */
+    private val ringBoard = Difficulty.custom(5, 16, fog = false, safeStart = true)
+
+    @Test
+    fun `a won game is recorded with its board and times`() = runTest {
+        var now = 1_000L
+        val records = mutableListOf<GameRecord>()
+        withEngine(clock = { now }) { g ->
+            g.onGameRecorded = { records += it }
+            g.newGame(ringBoard, false)
+            g.reveal(2, 2)
+            now = 5_000L
+            testScheduler.advanceTimeBy(500)
+            testScheduler.runCurrent()
+            assertEquals(GameStatus.WON, g.status)
+        }
+        val r = records.single()
+        assertEquals(GameResult.WON, r.result)
+        assertEquals("1970-01-01T00:00:01Z", r.startedAt)
+        assertEquals("1970-01-01T00:00:05Z", r.endedAt)
+        assertEquals(5, r.rows)
+        assertEquals(5, r.cols)
+        assertEquals(16, r.mineCount)
+        assertEquals(16, r.mines.size)
+        assertTrue(r.mines.none { (row, col) -> row in 1..3 && col in 1..3 })
+        assertEquals(0, r.minesLeft)
+        assertTrue(r.unfoundMines.isEmpty())
+        assertTrue(r.misplacedFlags.isEmpty())
+        assertEquals(null, r.explodedMine)
+    }
+
+    @Test
+    fun `a lost game records unfound mines, misplaced flags and the exploded mine`() = runTest {
+        val records = mutableListOf<GameRecord>()
+        withEngine { g ->
+            g.onGameRecorded = { records += it }
+            g.newGame(ringBoard, false)
+            g.reveal(2, 2)
+            testScheduler.runCurrent()      // first wave only: (1,1) is still hidden
+            g.toggleFlag(1, 1)              // a safe cell
+            g.toggleFlag(0, 0)              // a mine
+            g.reveal(0, 1)                  // a mine
+            assertEquals(GameStatus.LOST, g.status)
+        }
+        val r = records.single()
+        assertEquals(GameResult.LOST, r.result)
+        assertEquals(listOf(listOf(1, 1)), r.misplacedFlags)
+        assertEquals(listOf(0, 1), r.explodedMine)
+        assertEquals(14, r.minesLeft)
+        // 16 mines, one flagged and one exploded
+        assertEquals(14, r.unfoundMines.size)
+        assertTrue(listOf(0, 0) !in r.unfoundMines)
+        assertTrue(listOf(0, 1) !in r.unfoundMines)
+    }
+
+    @Test
+    fun `a new game mid-game records the old one as abandoned, an idle one not at all`() = runTest {
+        val records = mutableListOf<GameRecord>()
+        withEngine { g ->
+            g.onGameRecorded = { records += it }
+            g.newGame(Difficulty.EASY, false)
+            g.newGame(Difficulty.EASY, false)   // never tapped: nothing to record
+            assertTrue(records.isEmpty())
+
+            g.reveal(4, 4)
+            testScheduler.runCurrent()
+            if (g.status == GameStatus.PLAYING) {
+                g.newGame(Difficulty.EASY, false)
+                assertEquals(GameResult.ABANDONED, records.single().result)
+                assertEquals(Difficulty.EASY.mines, records.single().mines.size)
+            }
         }
     }
 }
