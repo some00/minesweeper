@@ -341,4 +341,24 @@ class GameEngineTest {
             assertEquals(revealed, g.cells.count { it.isRevealed })
         }
     }
+
+    @Test
+    fun `a reveal marks the stuck result stale until the solver answers again`() = runTest {
+        withEngine { g ->
+            g.newGame(stuckBoard, runSolver = true)
+            g.reveal(0, 0)
+            testScheduler.runCurrent()
+            assertEquals(IsStuckResult.Finished(true), g.isStuckResult)
+            assertTrue(g.stuckResultCurrent)
+
+            val safe = g.cells.first { !it.isMine && !it.isRevealed }
+            g.reveal(safe.row, safe.col)
+            // The old answer is still shown, but no longer for this board.
+            assertEquals(IsStuckResult.Finished(true), g.isStuckResult)
+            assertTrue(!g.stuckResultCurrent)
+
+            testScheduler.runCurrent()
+            assertTrue(g.stuckResultCurrent)
+        }
+    }
 }

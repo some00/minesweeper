@@ -578,7 +578,7 @@ private fun StuckRow(game: GameEngine, settings: Settings, onClaim: () -> Unit) 
             .padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (settings.alertImpossibleState) StuckStatusBox(game.isStuckResult)
+        if (settings.alertImpossibleState) StuckStatusBox(game.isStuckResult, game.stuckResultCurrent)
         if (settings.showImpossible) {
             TabBox(
                 label   = "Stuck",
@@ -595,17 +595,21 @@ private fun StuckRow(game: GameEngine, settings: Settings, onClaim: () -> Unit) 
 }
 
 @Composable
-private fun RowScope.StuckStatusBox(result: IsStuckResult) {
+private fun RowScope.StuckStatusBox(result: IsStuckResult, current: Boolean) {
     val label = when (result) {
         IsStuckResult.Initial     -> "Not checked"
         is IsStuckResult.Loading  -> "Checking"
         is IsStuckResult.Finished -> if (result.stuck) "Stuck" else "Solvable"
         IsStuckResult.Timeout     -> "Timed out"
     }
+    // An answer for an earlier board: a reveal is still cascading and the
+    // solver hasn't started on the new one. Shown dimmed until it does.
+    val stale = !current && (result is IsStuckResult.Finished || result == IsStuckResult.Timeout)
     TabBox(
-        label  = label,
-        active = result is IsStuckResult.Finished && result.stuck,
-        onTap  = null,
+        label   = label,
+        active  = result is IsStuckResult.Finished && result.stuck,
+        onTap   = null,
+        enabled = !stale,
     ) { fg ->
         // An invisible line of subtitle text sets the height, so this box stays
         // as tall as the emoji-line tabs at any font scale.
@@ -620,7 +624,7 @@ private fun RowScope.StuckStatusBox(result: IsStuckResult) {
                     progress    = { if (result == IsStuckResult.Initial) 0f else 1f },
                     modifier    = mod,
                     color       = fg,
-                    trackColor  = fg.copy(alpha = 0.25f),
+                    trackColor  = fg.copy(alpha = fg.alpha * 0.25f),
                     strokeWidth = 1.5.dp,
                 )
             }

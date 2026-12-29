@@ -140,6 +140,13 @@ class GameEngine(
     /** The player pressed Stuck and the solver's answer for this board is not in yet. */
     var stuckClaimPending by mutableStateOf(false)
         private set
+    /**
+     * Whether [isStuckResult] is a final answer for the board as it is now. A
+     * reveal makes it stale at once, but the new solver run only starts once
+     * the cascade is done, so the old result stays on screen until then.
+     */
+    var stuckResultCurrent by mutableStateOf(false)
+        private set
 
     /**
      * Fires exactly once per finished game, right where status flips to WON
@@ -158,12 +165,6 @@ class GameEngine(
     private var runSolver: Boolean = false
     /** Reveal cascades still putting cells on the board. */
     private var cascadesRunning = 0
-    /**
-     * Whether [isStuckResult] is a final answer for the board as it is now. A
-     * reveal makes it stale at once, but the new solver run only starts once
-     * the cascade is done, so the old result stays on screen until then.
-     */
-    private var stuckResultCurrent = false
 
     // ── Public API ────────────────────────────────────────────────────────────
 
