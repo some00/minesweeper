@@ -46,6 +46,11 @@ data class GameRecord(
     val misplacedFlags: List<List<Int>>,
     /** The mine the player tapped, if the game was lost that way. */
     val explodedMine:   List<Int>?,
+    /**
+     * Flags still blue (temporary) at the end. They count as flags in the lists
+     * above too. Defaults to empty so files written before blue flags decode.
+     */
+    val blueFlags:      List<List<Int>> = emptyList(),
 )
 
 /** The whole file. [version] is there so the format can change later. */

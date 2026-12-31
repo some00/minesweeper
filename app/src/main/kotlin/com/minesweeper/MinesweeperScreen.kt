@@ -294,6 +294,9 @@ fun MinesweeperApp(game: GameEngine) {
                                     cell.isFogged   -> Unit  // can't interact with fogged cells
                                     cell.isRevealed -> game.chord(cell.row, cell.col)
                                     flagMode        -> game.toggleFlag(cell.row, cell.col)
+                                    // The reveal gesture can't open a flag, so on one
+                                    // it switches the flag between red and blue.
+                                    cell.isFlagged  -> game.toggleFlagColor(cell.row, cell.col)
                                     else            -> game.reveal(cell.row, cell.col)
                                 }
                             },
@@ -305,8 +308,10 @@ fun MinesweeperApp(game: GameEngine) {
                                 when {
                                     cell.isFogged    -> Unit
                                     !flagMode        -> game.toggleFlag(cell.row, cell.col)
-                                    !cell.isRevealed -> game.reveal(cell.row, cell.col)
-                                    else             -> Unit
+                                    cell.isRevealed  -> Unit
+                                    // Flag mode's reveal gesture: the same red/blue switch.
+                                    cell.isFlagged   -> game.toggleFlagColor(cell.row, cell.col)
+                                    else             -> game.reveal(cell.row, cell.col)
                                 }
                             },
                         )
@@ -963,6 +968,10 @@ private fun CellView(
             flagScale.animateTo(0f, tween(130))
         }
     }
+    // Red is a flag the player means; blue a temporary one (a hypothesis).
+    val flagColor by animateColorAsState(
+        if (cell.isTentative) Color(0xFF4D9DFF) else Color(0xFFFF6B35), tween(200), label = "flagColor"
+    )
 
     // Explosion pulse
     val explodeInf = rememberInfiniteTransition(label = "expl")
@@ -1079,7 +1088,7 @@ private fun CellView(
                 Text("·", fontSize = fs * 0.6f, color = Color(0x558090FF))
 
             cell.isFlagged && !cell.isRevealed ->
-                Text("⚑", fontSize = fs, color = Color(0xFFFF6B35),
+                Text("⚑", fontSize = fs, color = flagColor,
                     modifier = Modifier.scale(flagScale.value.coerceAtLeast(0f)))
 
             cell.isRevealed && cell.isExploded ->

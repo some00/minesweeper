@@ -101,6 +101,12 @@ data class Cell(
     val isMine:        Boolean = false,
     val isRevealed:    Boolean = false,
     val isFlagged:     Boolean = false,
+    /**
+     * A blue, temporary flag: the player's working hypothesis while solving a
+     * pattern. Only meaningful on a flagged cell; otherwise it is a flag like
+     * any other (protects the cell, counts for the mine counter and chording).
+     */
+    val isTentative:   Boolean = false,
     val neighborMines: Int     = 0,
     val isExploded:    Boolean = false,
     /** Fog of war: cell is revealed logically but visually hidden again */
@@ -241,7 +247,7 @@ class GameEngine(
             .ifEmpty { cells.filter { !it.isMine && !it.isRevealed } }
             .randomOrNull() ?: return
         if (safe.isFlagged) {
-            updateCell(safe.row, safe.col) { it.copy(isFlagged = false) }
+            updateCell(safe.row, safe.col) { it.copy(isFlagged = false, isTentative = false) }
             minesLeft += 1
         }
         revealCell(safe.row, safe.col)
@@ -336,8 +342,17 @@ class GameEngine(
         val c = cell(row, col)
         if (c.isRevealed) return
         val wasFlagged = c.isFlagged
-        updateCell(row, col) { it.copy(isFlagged = !it.isFlagged) }
+        // A new flag is always red; removing one drops its colour with it.
+        updateCell(row, col) { it.copy(isFlagged = !it.isFlagged, isTentative = false) }
         minesLeft += if (wasFlagged) 1 else -1
+    }
+
+    /** Switch a flag between red and blue (temporary). Does nothing to an unflagged cell. */
+    fun toggleFlagColor(row: Int, col: Int) {
+        if (status == GameStatus.WON || status == GameStatus.LOST) return
+        val c = cell(row, col)
+        if (c.isRevealed || !c.isFlagged) return
+        updateCell(row, col) { it.copy(isTentative = !it.isTentative) }
     }
 
     fun chord(row: Int, col: Int) {
@@ -489,6 +504,7 @@ class GameEngine(
             mines          = cells.filter { it.isMine }.coords(),
             unfoundMines   = cells.filter { it.isMine && !it.isFlagged && !it.isExploded }.coords(),
             misplacedFlags = cells.filter { it.isFlagged && !it.isMine }.coords(),
+            blueFlags      = cells.filter { it.isFlagged && it.isTentative }.coords(),
             explodedMine   = explodedAt?.let { (r, c) -> listOf(r, c) },
         ))
     }
@@ -504,7 +520,8 @@ class GameEngine(
             timerJob?.cancel()
             fogJob?.cancel()
             minesLeft = 0
-            cells = cells.map { if (it.isMine) it.copy(isFlagged = true) else it }
+            // A win settles every hypothesis: all mines end up as plain red flags.
+            cells = cells.map { if (it.isMine) it.copy(isFlagged = true, isTentative = false) else it }
             onGameOver?.invoke()
             record(GameResult.WON)
             return true

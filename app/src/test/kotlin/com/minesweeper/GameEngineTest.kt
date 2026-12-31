@@ -440,4 +440,82 @@ class GameEngineTest {
             }
         }
     }
+
+    // ── Blue (temporary) flags ────────────────────────────────────────────────
+
+    @Test
+    fun `a flag switches between red and blue and stays a flag`() = runTest {
+        withEngine { g ->
+            g.newGame(ringBoard, false)
+            g.reveal(2, 2)
+            testScheduler.runCurrent()          // first wave only
+
+            g.toggleFlag(0, 0)
+            assertTrue(!g.cell(0, 0).isTentative)   // a new flag is red
+            g.toggleFlagColor(0, 0)
+            assertTrue(g.cell(0, 0).isTentative)
+            // Still a flag: counted, and it still protects the cell.
+            assertTrue(g.cell(0, 0).isFlagged)
+            assertEquals(15, g.minesLeft)
+            g.reveal(0, 0)
+            assertEquals(GameStatus.PLAYING, g.status)
+            assertTrue(!g.cell(0, 0).isRevealed)
+
+            g.toggleFlagColor(0, 0)
+            assertTrue(!g.cell(0, 0).isTentative)   // and back to red
+        }
+    }
+
+    @Test
+    fun `only a flag can turn blue, and a removed flag comes back red`() = runTest {
+        withEngine { g ->
+            g.newGame(ringBoard, false)
+            g.reveal(2, 2)
+            testScheduler.runCurrent()
+
+            g.toggleFlagColor(0, 1)             // no flag there
+            assertTrue(!g.cell(0, 1).isTentative)
+
+            g.toggleFlag(0, 0)
+            g.toggleFlagColor(0, 0)
+            g.toggleFlag(0, 0)                  // removed while blue
+            assertTrue(!g.cell(0, 0).isFlagged)
+            assertTrue(!g.cell(0, 0).isTentative)
+            g.toggleFlag(0, 0)
+            assertTrue(!g.cell(0, 0).isTentative)
+        }
+    }
+
+    @Test
+    fun `blue flags are recorded, and a win turns them red`() = runTest {
+        val records = mutableListOf<GameRecord>()
+        withEngine { g ->
+            g.onGameRecorded = { records += it }
+            g.newGame(ringBoard, false)
+            g.reveal(2, 2)
+            testScheduler.runCurrent()
+            g.toggleFlag(0, 0)
+            g.toggleFlagColor(0, 0)
+            testScheduler.advanceTimeBy(500)    // the cascade finishes: won
+            testScheduler.runCurrent()
+            assertEquals(GameStatus.WON, g.status)
+            assertTrue(g.cells.none { it.isTentative })
+        }
+        assertTrue(records.single().blueFlags.isEmpty())
+
+        records.clear()
+        withEngine { g ->
+            g.onGameRecorded = { records += it }
+            g.newGame(ringBoard, false)
+            g.reveal(2, 2)
+            testScheduler.runCurrent()
+            g.toggleFlag(0, 0)
+            g.toggleFlagColor(0, 0)
+            g.reveal(0, 1)                      // a mine: lost
+            assertEquals(GameStatus.LOST, g.status)
+        }
+        val lost = records.single()
+        assertEquals(listOf(listOf(0, 0)), lost.blueFlags)
+        assertTrue(listOf(0, 0) !in lost.unfoundMines)  // a blue flag on a mine still finds it
+    }
 }
