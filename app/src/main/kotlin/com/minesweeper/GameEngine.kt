@@ -115,7 +115,8 @@ data class Cell(
 
 sealed class IsStuckResult {
     object Initial : IsStuckResult()
-    data class Loading(val hiddenLeftToCheck: Int) : IsStuckResult()
+    /** [hidden] cells to check in this run, [hiddenLeftToCheck] of them not checked yet. */
+    data class Loading(val hiddenLeftToCheck: Int, val hidden: Int) : IsStuckResult()
     data class Finished(val stuck: Boolean) : IsStuckResult()
     object Timeout : IsStuckResult()
 }
@@ -301,8 +302,9 @@ class GameEngine(
                 // board for the same reason checkWin does.
                 val mines = cells.count { it.isMine }
                 // onHiddenSolved fires once per hidden cell
-                var left = cells.count { !it.isRevealed }
-                isStuckResult = IsStuckResult.Loading(left)
+                val hidden = cells.count { !it.isRevealed }
+                var left = hidden
+                isStuckResult = IsStuckResult.Loading(left, hidden)
                 val board = (0..<difficulty.rows).map { r ->
                     (0..<difficulty.cols).map { c ->
                         val cell = cell(r, c)
@@ -323,7 +325,7 @@ class GameEngine(
                         // the dispatchers are the same), so it must not replace it.
                         job.launch {
                             if (isStuckResult is IsStuckResult.Loading)
-                                isStuckResult = IsStuckResult.Loading(n)
+                                isStuckResult = IsStuckResult.Loading(n, hidden)
                         }
                     })
                 }

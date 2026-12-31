@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.zIndex
 import com.minesweeper.ui.theme.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.LocalDate
@@ -642,6 +643,17 @@ private fun RowScope.StuckStatusBox(result: IsStuckResult, current: Boolean) {
     // An answer for an earlier board: a reveal is still cascading and the
     // solver hasn't started on the new one. Shown dimmed until it does.
     val stale = !current && (result is IsStuckResult.Finished || result == IsStuckResult.Timeout)
+    // Most checks end in well under a second, so they only ever show the
+    // spinner. One still running after 2 s (a big board) shows how far it got.
+    val loading = result is IsStuckResult.Loading
+    var showCount by remember { mutableStateOf(false) }
+    LaunchedEffect(loading) {
+        showCount = false
+        if (loading) {
+            delay(2_000)
+            showCount = true
+        }
+    }
     TabBox(
         label   = label,
         active  = result is IsStuckResult.Finished && result.stuck,
@@ -653,7 +665,13 @@ private fun RowScope.StuckStatusBox(result: IsStuckResult, current: Boolean) {
         Box(contentAlignment = Alignment.Center) {
             Text(" ", fontSize = 11.sp)
             val mod = Modifier.size(11.dp)
-            if (result is IsStuckResult.Loading) {
+            if (result is IsStuckResult.Loading && showCount) {
+                Text(
+                    text     = "${result.hidden - result.hiddenLeftToCheck}/${result.hidden}",
+                    color    = fg.copy(alpha = fg.alpha * 0.75f),
+                    fontSize = 11.sp,
+                )
+            } else if (result is IsStuckResult.Loading) {
                 CircularProgressIndicator(modifier = mod, color = fg, strokeWidth = 1.5.dp)
             } else {
                 // A still ring once there is an answer, an empty one before.
