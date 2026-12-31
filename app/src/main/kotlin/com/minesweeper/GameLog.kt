@@ -6,10 +6,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
 
 // ── Records ───────────────────────────────────────────────────────────────────
 
@@ -53,18 +54,13 @@ data class GameRecord(
     val blueFlags:      List<List<Int>> = emptyList(),
 )
 
-/** The whole file. [version] is there so the format can change later. */
-@Serializable
-data class GameLogFile(
-    val version: Int = 1,
-    val games:   List<GameRecord> = emptyList(),
-)
-
 // ── Storage ───────────────────────────────────────────────────────────────────
 
 /**
- * Every recorded game, kept in one JSON file. Plain JVM code: it only needs a
- * [File], so the tests run it on a temporary folder.
+ * Every recorded game, one compact JSON object per line (JSON Lines). Adding a
+ * game appends its line and exporting copies the file through, so the history
+ * is never held in memory. Plain JVM code: it only needs a [File], so the
+ * tests run it on a temporary folder.
  */
 class GameLog(private val file: File) {
 
@@ -72,57 +68,38 @@ class GameLog(private val file: File) {
 
     suspend fun append(record: GameRecord) = mutex.withLock {
         withContext(Dispatchers.IO) {
-            val log = read()
-            write(log.copy(games = log.games + record))
+            // A line cut short by a crash mid-write has no newline: start ours
+            // on a fresh line, or it would be glued onto the broken one.
+            val needsNewline = file.exists() && file.length() > 0 &&
+                RandomAccessFile(file, "r").use { it.seek(it.length() - 1); it.read() != '\n'.code }
+            FileOutputStream(file, true).bufferedWriter().use { w ->
+                if (needsNewline) w.write("\n")
+                w.write(json.encodeToString(GameRecord.serializer(), record))
+                w.write("\n")
+            }
         }
     }
 
-    /** Writes the whole log to [out] and returns the number of games in it. */
+    /** Copies the log to [out] line by line and returns the number of games in it. */
     suspend fun exportTo(out: OutputStream): Int = mutex.withLock {
         withContext(Dispatchers.IO) {
-            val log = read()
-            out.write(json.encodeToString(GameLogFile.serializer(), log).toByteArray())
-            out.flush()
-            log.games.size
-        }
-    }
-
-    private fun read(): GameLogFile {
-        if (!file.exists()) return GameLogFile()
-        return try {
-            json.decodeFromString(GameLogFile.serializer(), file.readText())
-        } catch (e: SerializationException) {
-            moveAside()
-        } catch (e: IllegalArgumentException) {
-            moveAside()
-        }
-    }
-
-    /**
-     * A file that won't decode is kept under another name rather than
-     * overwritten, so a bug or a bad write can't silently wipe the history.
-     */
-    private fun moveAside(): GameLogFile {
-        val aside = File(file.parentFile, "${file.nameWithoutExtension}.corrupt-${System.currentTimeMillis()}.json")
-        file.renameTo(aside)
-        return GameLogFile()
-    }
-
-    /** Write to a temporary file, then rename: a crash mid-write leaves the old file whole. */
-    private fun write(log: GameLogFile) {
-        val tmp = File(file.parentFile, "${file.name}.tmp")
-        tmp.writeText(json.encodeToString(GameLogFile.serializer(), log))
-        if (!tmp.renameTo(file)) {
-            tmp.copyTo(file, overwrite = true)
-            tmp.delete()
+            var count = 0
+            if (file.exists()) {
+                val writer = out.bufferedWriter()
+                file.useLines { lines ->
+                    lines.filter { it.isNotBlank() }.forEach { line ->
+                        writer.write(line)
+                        writer.write("\n")
+                        count++
+                    }
+                }
+                writer.flush()
+            }
+            count
         }
     }
 
     companion object {
-        private val json = Json {
-            prettyPrint       = true
-            encodeDefaults    = true
-            ignoreUnknownKeys = true
-        }
+        private val json = Json { encodeDefaults = true }
     }
 }

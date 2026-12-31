@@ -85,13 +85,13 @@ fun MinesweeperApp(game: GameEngine) {
     // Flag mode (issue: flag mode): persisted in the same prefs file.
     var flagMode by remember { mutableStateOf(prefs.getBoolean(KEY_FLAG_MODE, false)) }
 
-    // Every game, in full, in an app-private JSON file; Export copies it to
-    // wherever the player picks.
-    val gameLog = remember { GameLog(File(context.filesDir, "game_stats.json")) }
+    // Every game, in full, in an app-private JSON Lines file (one game per
+    // line); Export copies it to wherever the player picks.
+    val gameLog = remember { GameLog(File(context.filesDir, "game_stats.jsonl")) }
     val uiScope = rememberCoroutineScope()
     game.onGameRecorded = { record -> uiScope.launch { gameLog.append(record) } }
     val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
+        ActivityResultContracts.CreateDocument("application/x-ndjson")
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult // picker cancelled
         uiScope.launch {
@@ -227,7 +227,7 @@ fun MinesweeperApp(game: GameEngine) {
                 horizontalArrangement = Arrangement.End,
             ) {
                 ExportButton(onTap = {
-                    exportLauncher.launch("minesweeper-stats-${LocalDate.now()}.json")
+                    exportLauncher.launch("minesweeper-stats-${LocalDate.now()}.jsonl")
                 })
                 Spacer(modifier = Modifier.width(4.dp))
                 SettingsButton(onTap = { showSettingsDialog = true })

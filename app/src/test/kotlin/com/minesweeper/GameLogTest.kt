@@ -22,48 +22,60 @@ class GameLogTest {
         misplacedFlags = emptyList(), explodedMine = null,
     )
 
-    private fun decode(text: String) = Json.decodeFromString(GameLogFile.serializer(), text)
+    /** Every line of a JSON Lines text, decoded. */
+    private fun decodeLines(text: String) = text.lines()
+        .filter { it.isNotBlank() }
+        .map { Json.decodeFromString(GameRecord.serializer(), it) }
+
+    private fun logFile() = File(tmp.root, "game_stats.jsonl")
 
     @Test
-    fun `appended games are kept in order`() = runTest {
-        val file = File(tmp.root, "game_stats.json")
+    fun `each game is appended as one line, in order`() = runTest {
+        val file = logFile()
         val log = GameLog(file)
         log.append(record(GameResult.WON, "Easy"))
         log.append(record(GameResult.LOST, "Hard"))
 
-        val stored = decode(file.readText())
-        assertEquals(1, stored.version)
-        assertEquals(listOf("Easy", "Hard"), stored.games.map { it.difficulty })
-        assertEquals(listOf(GameResult.WON, GameResult.LOST), stored.games.map { it.result })
-        assertTrue(file.readText().contains("\"result\": \"won\""))
+        val lines = file.readLines().filter { it.isNotBlank() }
+        assertEquals(2, lines.size)
+        assertTrue(lines.all { it.startsWith("{") && it.endsWith("}") })
+        val games = decodeLines(file.readText())
+        assertEquals(listOf("Easy", "Hard"), games.map { it.difficulty })
+        assertEquals(listOf(GameResult.WON, GameResult.LOST), games.map { it.result })
+        assertTrue(lines[0].contains("\"result\":\"won\""))
     }
 
     @Test
-    fun `export writes the stored log and counts its games`() = runTest {
-        val file = File(tmp.root, "game_stats.json")
+    fun `export copies the stored lines and counts the games`() = runTest {
+        val file = logFile()
         val log = GameLog(file)
         log.append(record(GameResult.ABANDONED, "Medium"))
+        log.append(record(GameResult.WON, "Easy"))
 
         val out = ByteArrayOutputStream()
-        assertEquals(1, log.exportTo(out))
-        assertEquals(decode(file.readText()), decode(out.toString()))
+        assertEquals(2, log.exportTo(out))
+        assertEquals(file.readText(), out.toString())
     }
 
     @Test
-    fun `export with no file yet writes an empty log`() = runTest {
+    fun `export with no file yet writes nothing`() = runTest {
         val out = ByteArrayOutputStream()
-        assertEquals(0, GameLog(File(tmp.root, "game_stats.json")).exportTo(out))
-        assertTrue(decode(out.toString()).games.isEmpty())
+        assertEquals(0, GameLog(logFile()).exportTo(out))
+        assertEquals("", out.toString())
     }
 
     @Test
-    fun `a corrupt file is moved aside, not overwritten`() = runTest {
-        val file = File(tmp.root, "game_stats.json")
-        file.writeText("{ not json")
-        GameLog(file).append(record(GameResult.WON, "Easy"))
+    fun `a line cut short by a crash doesn't swallow the next game`() = runTest {
+        val file = logFile()
+        val log = GameLog(file)
+        log.append(record(GameResult.WON, "Easy"))
+        file.appendText("{\"result\":\"lo")          // a write that never finished
+        log.append(record(GameResult.LOST, "Hard"))
 
-        assertEquals(1, decode(file.readText()).games.size)
-        val aside = tmp.root.listFiles()!!.single { it.name.startsWith("game_stats.corrupt-") }
-        assertEquals("{ not json", aside.readText())
+        val lines = file.readLines()
+        assertEquals(3, lines.filter { it.isNotBlank() }.size)
+        // The good lines on either side still decode on their own.
+        assertEquals("Easy", Json.decodeFromString(GameRecord.serializer(), lines[0]).difficulty)
+        assertEquals("Hard", Json.decodeFromString(GameRecord.serializer(), lines[2]).difficulty)
     }
 }
