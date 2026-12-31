@@ -18,8 +18,14 @@ class IsStuckSolver(
     }
 
     /**
-     * Returns true when no hidden cell can be deduced: every hidden cell is a
-     * mine in some valid layout and safe in another.
+     * Returns true when no hidden cell is provably safe: every hidden cell is
+     * a mine in some valid layout. Flagged cells come in as HIDDEN too (a flag
+     * may be wrong), so they are checked like any other: a flag proven safe is
+     * a move (unflag and reveal it).
+     *
+     * A cell proven to be a mine is no move. It is either flagged already, or
+     * flagging it adds nothing the solver didn't know: a safe cell that the
+     * flag would reveal is proven safe here directly.
      */
     fun isStuck(board: Array<Array<Int>>, mines: Int, onHiddenSolved: () -> Unit): Result<Boolean> {
         require(board.size == rows && board.isNotEmpty() && board[0].size == cols)
@@ -55,7 +61,7 @@ class IsStuckSolver(
             return Result.failure(ex)
         }
 
-        // check all hidden mines
+        // look for a provably safe hidden cell
         val seenMine = Array(rows * cols + 1) { false }
         val seenSafe = Array(rows * cols + 1) { false }
         hidden.forEach { cell ->
@@ -63,13 +69,6 @@ class IsStuckSolver(
             if (!seenMine[cell]) {
                 // no layout with a mine here -> the cell is provably safe
                 tryLayout(solver, cell, seenMine, seenSafe)
-                    .onSuccess { if (!it) return Result.success(false) }
-                    .onFailure { return Result.failure(it) }
-            }
-            // skip if some earlier layout already had this cell as safe
-            if (!seenSafe[cell]) {
-                // no layout with this cell safe -> the cell is provably a mine
-                tryLayout(solver, -cell, seenMine, seenSafe)
                     .onSuccess { if (!it) return Result.success(false) }
                     .onFailure { return Result.failure(it) }
             }
